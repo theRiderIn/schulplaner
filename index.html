@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Schulplaner">
+<meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1c20" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>Schulplaner</title>
+<style>
+:root { color-scheme: light dark;
+  --bg:#f4f2ec; --card:#fff; --ink:#22262b; --dim:#646b73; --line:#dedacf; --accent:#1f6f5c; --on-accent:#fff; --warn:#a63d1f; --warn-bg:#fbe9e2; }
+@media (prefers-color-scheme: dark) { :root {
+  --bg:#1a1c20; --card:#25282d; --ink:#eceae5; --dim:#a5abb2; --line:#3a3e45; --accent:#6cc5ab; --on-accent:#10211c; --warn:#ff9d7c; --warn-bg:#40281f; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif;
+  padding:max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+header, main, #banner { max-width:1100px; margin-inline:auto; }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:18px; }
+h1 { font-size:28px; margin:0; } h2 { font-size:21px; margin:0 0 10px; } h3 { font-size:15px; margin:18px 0 6px; color:var(--dim); }
+h3.late { color:var(--warn); }
+#status { color:var(--dim); font-size:15px; margin-left:auto; text-align:right; }
+button { font:inherit; min-height:44px; padding:0 16px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+#banner { background:var(--warn-bg); color:var(--warn); border-radius:10px; padding:12px 16px; margin-bottom:18px; }
+main { display:grid; gap:32px; } main > * { min-width:0; }
+@media (min-width:800px) { main { grid-template-columns:3fr 2fr; } }
+.item { display:flex; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:8px; }
+label.item { cursor:pointer; }
+.item input { width:26px; height:26px; margin:0; flex:none; accent-color:var(--accent); }
+.item > div { min-width:0; overflow-wrap:anywhere; }
+.text { white-space:pre-line; } .dim { color:var(--dim); font-size:15px; }
+.done .subject, .done .text { text-decoration:line-through; color:var(--dim); }
+.subject { font-weight:600; }
+.count { flex:none; width:64px; text-align:center; color:var(--accent); font-size:14px; line-height:1.2; }
+.count b { display:block; font-size:26px; }
+.count.soon { color:var(--warn); }
+.empty { color:var(--dim); margin:8px 0; }
+section + section { margin-top:32px; }
+dialog { border:0; border-radius:16px; background:var(--card); color:var(--ink); padding:24px; width:min(480px, calc(100vw - 32px)); }
+dialog::backdrop { background:#0008; }
+dialog label { display:block; margin:14px 0; font-size:15px; color:var(--dim); }
+dialog input { display:block; width:100%; font:inherit; min-height:44px; margin-top:4px; padding:0 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); }
+.row { display:flex; gap:10px; justify-content:flex-end; margin-top:18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Schulplaner</h1>
+  <span id="status" role="status"></span>
+  <button id="reload">Aktualisieren</button>
+  <button id="settings">Einstellungen</button>
+</header>
+<div id="banner" role="alert" hidden></div>
+<main>
+  <section><h2>Hausaufgaben</h2><div id="homework"></div></section>
+  <div>
+    <section><h2>Proben und Prüfungen</h2><div id="exams"></div></section>
+    <section id="notesBox" hidden><h2>Hinweise aus dem Stundenplan</h2><div id="notes"></div></section>
+  </div>
+</main>
+<dialog id="dlg">
+  <form id="form">
+    <h2>Verbindung</h2>
+    <label>GitHub-Benutzername <input name="owner" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+    <label>Daten-Repo <input name="repo" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+    <label>Token (nur Lesen) <input name="token" type="password" autocomplete="off" required></label>
+    <p class="dim" id="formMsg" role="alert"></p>
+    <div class="row"><button type="button" id="cancel">Abbrechen</button><button class="primary">Speichern</button></div>
+  </form>
+</dialog>
+<script>
+'use strict';
+// Diese Seite ist öffentlich und enthält keine persönlichen Daten. Token, Daten und Häkchen liegen nur auf dem Gerät.
+const KEY = 'schulplaner.', $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(KEY + k)); } catch { return null; } },
+  set(k, v) { localStorage.setItem(KEY + k, JSON.stringify(v)); }
+};
+const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+const API = local ? new URLSearchParams(location.search).get('api') || 'https://api.github.com' : 'https://api.github.com';
+let error = '';
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const parseDay = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysTo = iso => { const n = new Date(); return Math.round((parseDay(iso) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5); };
+const fmt = iso => parseDay(iso).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+const dayName = iso => ({ '0': 'heute, ', '1': 'morgen, ' }[daysTo(iso)] || '') + fmt(iso);
+
+async function load(cfg) {
+  const r = await fetch(`${API}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/data.json`,
+    { cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github.raw+json' } });
+  if (!r.ok) throw new Error({ 401: 'Das Token ist ungültig oder abgelaufen.', 404: 'Keine Daten gefunden. Stimmen Benutzername, Repo und Token?' }[r.status]
+    || `GitHub antwortet mit Fehler ${r.status}.`);
+  const d = await r.json();
+  if (d.version !== 1) throw new Error('Unbekanntes Datenformat.');
+  return d;
+}
+
+async function refresh() {
+  const cfg = store.get('config');
+  if (!cfg) { render(); return; }
+  $('status').textContent = 'Lädt …';
+  try { store.set('data', await load(cfg)); error = ''; }
+  catch (e) { error = e instanceof TypeError ? 'Keine Verbindung. Du siehst den letzten geladenen Stand.' : e.message; }
+  render();
+}
+
+function homeworkItem(h, ticks) {
+  const row = el('label', 'item' + (h.isDone ? ' done' : '')), box = el('input'), body = el('div');
+  box.type = 'checkbox'; box.checked = h.isDone;
+  box.onchange = () => { ticks[h.id] = box.checked; store.set('ticks', ticks); render(); };
+  body.append(el('div', 'subject', h.subject || 'Ohne Fach'), el('div', 'text', h.text),
+    el('div', 'dim', `Aufgegeben: ${fmt(h.given)}` + (h.guess ? ' · Abgabetag geschätzt (nächste Stunde)' : '')));
+  row.append(box, body);
+  return row;
+}
+
+function render() {
+  const cfg = store.get('config'), d = store.get('data'), ticks = store.get('ticks') || {};
+  const age = d ? (Date.now() - new Date(d.updated)) / 36e5 : 0;
+  $('status').textContent = d ? 'Stand: ' + new Date(d.updated).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const names = { homework: 'Hausaufgabenliste', exams: 'Prüfungsliste', timetable: 'Stundenplan' };
+  const warn = [];
+  if (!cfg) warn.push('Noch nicht verbunden. Tippe auf „Einstellungen“ und gib das Token ein.');
+  if (error) warn.push(error);
+  if (age > 36) warn.push('Die Daten sind älter als anderthalb Tage. Schau zur Sicherheit in WebUntis nach.');
+  if (d?.problems.length) warn.push(`Zuletzt nicht lesbar: ${d.problems.map(p => names[p] || p).join(', ')}. Dort können Einträge fehlen.`);
+  $('banner').textContent = warn.join(' '); $('banner').hidden = !warn.length;
+  if (!d) { for (const id of ['homework', 'exams']) $(id).replaceChildren(el('p', 'empty', 'Noch keine Daten.')); $('notesBox').hidden = true; return; }
+
+  const all = d.homework.map(h => ({ ...h, isDone: ticks[h.id] ?? h.done }));
+  const open = all.filter(h => !h.isDone && daysTo(h.due) >= -7);
+  const done = all.filter(h => h.isDone && daysTo(h.due) >= -7);
+  const out = [], late = open.filter(h => daysTo(h.due) < 0);
+  if (late.length) out.push(el('h3', 'late', 'Überfällig'), ...late.map(h => homeworkItem(h, ticks)));
+  let last = '';
+  for (const h of open.filter(h => daysTo(h.due) >= 0)) {
+    if (h.due !== last) out.push(el('h3', '', 'Bis ' + dayName(last = h.due)));
+    out.push(homeworkItem(h, ticks));
+  }
+  if (!open.length) out.push(el('p', 'empty', 'Keine offenen Hausaufgaben eingetragen.'));
+  if (done.length) out.push(el('h3', '', 'Erledigt'), ...done.map(h => homeworkItem(h, ticks)));
+  $('homework').replaceChildren(...out);
+
+  const exams = d.exams.filter(e => daysTo(e.date) >= 0).map(e => {
+    const n = daysTo(e.date), row = el('div', 'item'), c = el('div', 'count' + (n <= 3 ? ' soon' : '')), body = el('div');
+    if (n > 1) c.append(el('b', '', String(n)), 'Tage'); else c.append(el('b', '', '!'), n ? 'Morgen' : 'Heute');
+    body.append(el('div', 'subject', [e.subject, e.type].filter(Boolean).join(' · ')),
+      el('div', '', fmt(e.date) + (e.start ? `, ${e.start}${e.end ? '–' + e.end : ''} Uhr` : '')));
+    if (e.text) body.append(el('div', 'text dim', e.text));
+    row.append(c, body);
+    return row;
+  });
+  $('exams').replaceChildren(...(exams.length ? exams : [el('p', 'empty', 'Keine Termine eingetragen.')]));
+
+  const notes = d.notes.filter(n => daysTo(n.date) >= 0).sort((a, b) => b.exam - a.exam || a.date.localeCompare(b.date));
+  $('notesBox').hidden = !notes.length;
+  $('notes').replaceChildren(...notes.map(n => {
+    const row = el('div', 'item'), body = el('div');
+    body.append(el('div', 'subject', n.subject + (n.exam ? ' · Prüfung erwähnt' : '')), el('div', 'text', n.text), el('div', 'dim', 'Steht bei: ' + dayName(n.date)));
+    row.append(body);
+    return row;
+  }));
+}
+
+$('settings').onclick = () => {
+  const c = store.get('config') || {}, f = $('form').elements;
+  f.owner.value = c.owner || (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '');
+  f.repo.value = c.repo || 'schulplaner-data'; f.token.value = c.token || '';
+  $('formMsg').textContent = ''; $('dlg').showModal();
+};
+$('cancel').onclick = () => $('dlg').close();
+$('form').onsubmit = async ev => {
+  ev.preventDefault();
+  const f = $('form').elements, cfg = { owner: f.owner.value.trim(), repo: f.repo.value.trim(), token: f.token.value.trim() };
+  $('formMsg').textContent = 'Prüfe Verbindung …';
+  try { const d = await load(cfg); store.set('config', cfg); store.set('data', d); error = ''; $('dlg').close(); render(); }
+  catch (e) { $('formMsg').textContent = e instanceof TypeError ? 'Keine Verbindung zu GitHub oder ungültiges Token.' : e.message; }
+};
+$('reload').onclick = refresh;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+render(); refresh();
+</script>
+</body>
+</html>
